@@ -1,0 +1,62 @@
+# ============================================================
+# Dockerfile — UMA-S  (Universal Model for Atoms, small)  (standalone)
+# Multi-domain NNP trained on OMol25 + OC20 + ODAC23 + OMat24
+#
+# Model:  uma-s-1p2  (latest UMA-S checkpoint as of 2025-05)
+# Token:  REQUIRED — UMA is a gated HuggingFace model
+#         Request access: https://huggingface.co/facebook/UMA
+#         Then generate a token: https://huggingface.co/settings/tokens
+#
+# Build:
+#   docker build -t uma-s:latest -f Dockerfile.uma .
+#
+# Run (GPU — strongly recommended for UMA):
+#   docker run --gpus all \
+#     -e HF_TOKEN=<your_token> \
+#     -v $(pwd)/work:/workspace \
+#     -v $(pwd)/hf_cache:/root/.cache/huggingface \
+#     uma-s:latest python /workspace/run_uma.py
+#
+# Tip: mount hf_cache from the host so the ~2 GB checkpoint is
+# downloaded only once and shared across container runs.
+# ============================================================
+
+FROM nvidia/cuda:12.4.1-cudnn9-runtime-ubuntu22.04
+
+LABEL maintainer="your-name"
+LABEL description="UMA-S NNP (Universal Model for Atoms) for small-molecule geometry optimisation"
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        software-properties-common curl git ca-certificates \
+    && add-apt-repository ppa:deadsnakes/ppa -y \
+    && apt-get update && apt-get install -y --no-install-recommends \
+        python3.12 python3.12-venv python3.12-dev \
+    && apt-get clean && rm -rf /var/lib/apt/lists/*
+
+ENV VENV=/opt/fairchem
+RUN python3.12 -m venv $VENV
+ENV PATH="$VENV/bin:$PATH"
+
+RUN pip install --no-cache-dir --upgrade pip \
+    && pip install --no-cache-dir \
+        torch==2.4.0+cu124 \
+        --index-url https://download.pytorch.org/whl/cu124 \
+    && pip install --no-cache-dir \
+        fairchem-core \
+        fairchem-data-omol \
+        ase \
+        huggingface_hub \
+        numpy \
+        scipy \
+        rdkit
+
+# HF_TOKEN must be supplied at runtime via -e HF_TOKEN=...
+# Do NOT bake the token into the image.
+ENV HF_HOME=/root/.cache/huggingface
+
+WORKDIR /workspace
+COPY scripts/run_uma.py /workspace/run_uma.py
+COPY scripts/example_molecule.xyz /workspace/example_molecule.xyz
+
+CMD ["python", "/workspace/run_uma.py"]

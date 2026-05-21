@@ -1,0 +1,74 @@
+# ============================================================
+# Dockerfile — eSEN-OMol25-sm-conserving  (standalone)
+# Small-molecule geometry optimisation & energy evaluation
+#
+# Model:  esen-sm-conserving-all-omol
+# Level:  ωB97M-V / def2-TZVPD (matches OMol25 training data)
+# Token:  NOT required — this model is publicly accessible
+#
+# Build:
+#   docker build -t esen-omol25:latest -f Dockerfile.esen .
+#
+# Run (GPU):
+#   docker run --gpus all \
+#     -v $(pwd)/work:/workspace \
+#     esen-omol25:latest python /workspace/run_esen.py
+#
+# Run (CPU):
+#   docker run \
+#     -e FAIRCHEM_DEVICE=cpu \
+#     -v $(pwd)/work:/workspace \
+#     esen-omol25:latest python /workspace/run_esen.py
+# ============================================================
+
+FROM nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04
+
+LABEL maintainer="Sung-Hun Bae"
+LABEL description="eSEN-OMol25-sm-conserving NNP for small-molecule QM-level geometry optimisation"
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        software-properties-common curl git ca-certificates \
+    && add-apt-repository ppa:deadsnakes/ppa -y \
+    && apt-get update && apt-get install -y --no-install-recommends \
+        python3.12 python3.12-venv python3.12-dev \
+    && apt-get clean && rm -rf /var/lib/apt/lists/*
+
+ENV VENV=/opt/fairchem
+RUN python3.12 -m venv $VENV
+ENV PATH="$VENV/bin:$PATH"
+
+RUN pip install --no-cache-dir --upgrade pip \
+    && pip install --no-cache-dir \
+        torch==2.4.0+cu124 \
+        --index-url https://download.pytorch.org/whl/cu124 \
+    && pip install --no-cache-dir \
+        fairchem-core \
+        fairchem-data-omol \
+        ase \
+        huggingface_hub \
+        numpy \
+        scipy \
+        rdkit
+
+# Optionally pre-download the checkpoint at build time
+# (removes runtime download latency; increases image size ~500 MB).
+# Comment out if you prefer lazy download at runtime.
+ARG PREFETCH_MODEL=false
+RUN if [ "$PREFETCH_MODEL" = "true" ]; then \
+        python3.12 -c "\
+from fairchem.core import pretrained_mlip; \
+pretrained_mlip.get_predict_unit('esen-sm-conserving-all-omol', device='cpu')"; \
+    fi
+
+ENV FAIRCHEM_DEVICE=cuda
+
+WORKDIR /workspace
+
+COPY run_esen.py /workspace/run_esen.py
+COPY esen_sm_conserving_all.pt /workspace/esen_sm_conserving_all.pt
+COPY methyl_thiol.xyz /workspace/methyl_thiol.xyz
+COPY methyl_thiolate.xyz /workspace/methyl_thiolate.xyz
+
+CMD ["python", "/workspace/run_esen.py"]

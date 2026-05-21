@@ -1,0 +1,71 @@
+# docker-compose.yml
+# Runs both NNP containers side-by-side.
+# Requires Docker Compose v2 and the NVIDIA Container Toolkit.
+#
+# Usage:
+#   # Run eSEN only (no token):
+#   docker compose run esen python /workspace/run_esen.py my_mol.xyz
+#
+#   # Run UMA-S (with token):
+#   HF_TOKEN=hf_xxx docker compose run uma python /workspace/run_uma.py my_mol.xyz
+#
+#   # Run combined script:
+#   HF_TOKEN=hf_xxx docker compose run combined python /workspace/run_opt.py my_mol.xyz
+
+x-fairchem-base: &fairchem-base
+  build:
+    context: .
+    dockerfile: Dockerfile.combined
+  volumes:
+    - ./work:/workspace            # input XYZ files, output geometries
+    - /home/shbae/checkpoints:/root/.cache/huggingface   # shared checkpoint cache
+  deploy:
+    resources:
+      reservations:
+        devices:
+          - driver: nvidia
+            count: 1
+            capabilities: [gpu]
+  restart: "no"
+
+services:
+
+  # ── eSEN-OMol25-sm-conserving ─────────────────────────────────────────────
+  esen:
+    <<: *fairchem-base
+    build:
+      context: .
+      dockerfile: Dockerfile.esen
+    image: esen-omol25:latest
+    container_name: esen_opt
+    environment:
+      - FAIRCHEM_DEVICE=cuda
+    command: python /workspace/run_esen.py
+
+  # ── UMA-S ─────────────────────────────────────────────────────────────────
+  uma:
+    <<: *fairchem-base
+    build:
+      context: .
+      dockerfile: Dockerfile.uma
+    image: uma-s:latest
+    container_name: uma_opt
+    environment:
+      - FAIRCHEM_DEVICE=cuda
+      - HF_TOKEN=${HF_TOKEN}   # pass via shell: export HF_TOKEN=hf_xxx
+      - UMA_TASK=omol
+    command: python /workspace/run_uma.py
+
+  # ── Combined (both models, comparison output) ─────────────────────────────
+  combined:
+    <<: *fairchem-base
+    image: fairchem-nnp:latest
+    container_name: fairchem_combined
+    environment:
+      - FAIRCHEM_DEVICE=cuda
+      - HF_TOKEN=${HF_TOKEN}
+      - RUN_UMA=1
+    command: python /workspace/run_opt.py
+
+volumes:
+  hf_cache:   # named volume — persists HF checkpoints across runs

@@ -1,0 +1,77 @@
+# ============================================================
+# Dockerfile — FAIRChem NNPs (eSEN-OMol25-sm-conserving + UMA-S)
+# Geometry optimisation & DFT-comparable energy calculation
+#
+# Base:   nvidia/cuda:12.4.1-cudnn9-runtime-ubuntu22.04
+# Python: 3.12 (via deadsnakes PPA)
+# fairchem-core ≥ 2.x  (V2, no torch-scatter / torch-geometric)
+#
+# Build:
+#   docker build -t fairchem-nnp:latest .
+#
+# Run (GPU, UMA access token required):
+#   docker run --gpus all \
+#     -e HF_TOKEN=<your_huggingface_token> \
+#     -v $(pwd)/work:/workspace \
+#     fairchem-nnp:latest python /workspace/run_opt.py
+#
+# Run (CPU-only, eSEN only — omit HF_TOKEN):
+#   docker run \
+#     -v $(pwd)/work:/workspace \
+#     fairchem-nnp:latest python /workspace/run_opt.py
+#
+# UMA access: request at https://huggingface.co/facebook/UMA
+# ============================================================
+
+FROM nvidia/cuda:12.4.1-cudnn9-runtime-ubuntu22.04
+
+LABEL maintainer="your-name"
+LABEL description="FAIRChem NNPs: eSEN-OMol25-sm-conserving and UMA-S for small-molecule geometry optimisation"
+
+# ── System deps ──────────────────────────────────────────────
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        software-properties-common curl git ca-certificates \
+    && add-apt-repository ppa:deadsnakes/ppa -y \
+    && apt-get update && apt-get install -y --no-install-recommends \
+        python3.12 python3.12-venv python3.12-dev \
+    && apt-get clean && rm -rf /var/lib/apt/lists/*
+
+# ── Python venv ──────────────────────────────────────────────
+ENV VENV=/opt/fairchem
+RUN python3.12 -m venv $VENV
+ENV PATH="$VENV/bin:$PATH"
+
+# ── PyTorch (CUDA 12.4) + fairchem-core ──────────────────────
+# fairchem-core V2 has no torch-geometric / torch-scatter deps.
+# Pin torch to match the CUDA base image; fairchem will pull
+# the correct torchvision automatically.
+RUN pip install --no-cache-dir --upgrade pip \
+    && pip install --no-cache-dir \
+        torch==2.4.0+cu124 \
+        --index-url https://download.pytorch.org/whl/cu124 \
+    && pip install --no-cache-dir \
+        fairchem-core \
+        fairchem-data-omol \
+        ase \
+        huggingface_hub \
+        numpy \
+        scipy \
+        rdkit \
+        py3Dmol
+
+# ── Working directory ────────────────────────────────────────
+WORKDIR /workspace
+
+# ── Model weight cache (survives container restart via volume) ─
+# Mount a host directory to /root/.cache/huggingface for persistence.
+ENV HF_HOME=/root/.cache/huggingface
+
+# ── Example runner script ─────────────────────────────────────
+# Demonstrates both eSEN and UMA geometry optimisation.
+# Overwrite or mount your own script at /workspace/run_opt.py.
+COPY scripts/run_opt.py /workspace/run_opt.py
+COPY scripts/example_molecule.xyz /workspace/example_molecule.xyz
+
+# ── Default command ───────────────────────────────────────────
+CMD ["python", "/workspace/run_opt.py"]
